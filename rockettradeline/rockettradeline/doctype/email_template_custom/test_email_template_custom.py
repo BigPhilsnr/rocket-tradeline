@@ -63,6 +63,20 @@ class TestEmailTemplateCustom(FrappeTestCase):
 		self.assertIn("Hello John Doe", content)
 		self.assertIn("john@example.com", content)
 	
+	def test_template_bcc_is_sent(self):
+		"""Test configured BCC is passed to the email queue"""
+		from unittest.mock import patch
+
+		self.test_template.bcc = "audit@example.com, archive@example.com"
+		with patch("frappe.sendmail") as sendmail:
+			self.assertTrue(self.test_template.send_email(["customer@example.com"]))
+
+		sendmail.assert_called_once()
+		self.assertEqual(
+			sendmail.call_args.kwargs["bcc"],
+			"audit@example.com, archive@example.com",
+		)
+
 	def test_duplicate_template_name(self):
 		"""Test duplicate template name validation"""
 		with self.assertRaises(frappe.ValidationError):

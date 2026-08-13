@@ -15,6 +15,7 @@
   "column_break_4",
   "is_active",
   "template_type",
+  "bcc",
   "section_break_7",
   "html_content",
   "section_break_9",
@@ -57,6 +58,12 @@
    "label": "Template Type",
    "options": "Verification\nWelcome\nPassword Reset\nPayment Confirmation\nNotification\nMarketing\nOther",
    "reqd": 1
+  },
+  {
+   "description": "Email address(es) to BCC on outgoing mail (comma-separated)",
+   "fieldname": "bcc",
+   "fieldtype": "Data",
+   "label": "BCC"
   },
   {
    "fieldname": "section_break_7",
