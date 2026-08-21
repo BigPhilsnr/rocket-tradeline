@@ -1449,6 +1449,138 @@ def get_recently_removed_tradelines(days_back=1):
             "days_back": int(days_back),
             "target_date": str(target_date)
         }
-        
+
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+
+def send_au_evidence_upload_digest():
+    """
+    Daily scheduled task to send email digest of AU evidence uploads from previous day
+    Runs at 9:00 AM daily
+    """
+    try:
+        print("Starting AU evidence upload digest check...")
+
+        # Get yesterday's date
+        yesterday = add_days(getdate(), -1)
+
+        # Query for proof_of_enrollment files uploaded yesterday
+        # Using frappe.db.get_all to avoid SQL escaping issues
+        files = frappe.db.get_all(
+            "File",
+            filters={
+                "attached_to_doctype": "Client Tradelines",
+                "creation": [">=", yesterday],
+                "creation": ["<", add_days(yesterday, 1)]
+            },
+            fields=["name", "file_name", "attached_to_name", "creation"]
+        )
+
+        # Filter for proof_of_enrollment files and get client tradeline details
+        uploads = []
+        for f in files:
+            if "proof_of_enrollment" in (f.file_name or "").lower():
+                # Get client tradeline details
+                ct = frappe.db.get_value(
+                    "Client Tradelines",
+                    f.attached_to_name,
+                    ["customer_name", "tradeline_name"],
+                    as_dict=True
+                )
+                if ct:
+                    uploads.append({
+                        "client_tradeline_id": f.attached_to_name,
+                        "customer_name": ct.customer_name or "N/A",
+                        "tradeline_name": ct.tradeline_name or "N/A",
+                        "upload_time": f.creation.strftime("%H:%M:%S") if f.creation else "N/A"
+                    })
+
+        # Build email HTML manually (avoiding template system issues)
+        if len(uploads) > 0:
+            rows_html = ""
+            for upload in uploads:
+                rows_html += f"""
+            <tr>
+                <td style="padding: 10px; border: 1px solid #ddd;">{upload['client_tradeline_id']}</td>
+                <td style="padding: 10px; border: 1px solid #ddd;">{upload['customer_name']}</td>
+                <td style="padding: 10px; border: 1px solid #ddd;">{upload['tradeline_name']}</td>
+                <td style="padding: 10px; border: 1px solid #ddd;">{upload['upload_time']}</td>
+            </tr>"""
+
+            email_content = f"""
+    <div style="font-family: Arial, sans-serif; color: #333; line-height: 1.6;">
+        <h2 style="color: #1a73e8; margin-bottom: 20px;">AU Evidence Upload Report</h2>
+        <p style="margin-bottom: 15px;">
+            <strong>Date:</strong> {yesterday}<br>
+            <strong>Total Uploads:</strong> {len(uploads)}
+        </p>
+        <p style="margin-bottom: 15px;">The following purchases had AU evidence (proof of enrollment) uploaded:</p>
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
+            <thead>
+                <tr style="background-color: #f5f5f5;">
+                    <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">Purchase ID</th>
+                    <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">Customer</th>
+                    <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">Tradeline</th>
+                    <th style="padding: 10px; border: 1px solid #ddd; text-align: left;">Upload Time</th>
+                </tr>
+            </thead>
+            <tbody>
+                {rows_html}
+            </tbody>
+        </table>
+        <p style="margin-top: 20px; padding: 15px; background-color: #e8f5e9; border-left: 4px solid #4caf50;">
+            <strong>Next Steps:</strong> Please review these uploads in the system and verify that the AU has been properly added to each tradeline.
+        </p>
+        <hr style="margin: 30px 0; border: 0; border-top: 1px solid #ddd;">
+        <p style="font-size: 12px; color: #666;">
+            This is an automated daily report sent at 9:00 AM. To manage email preferences, please contact your system administrator.
+        </p>
+    </div>"""
+        else:
+            email_content = f"""
+    <div style="font-family: Arial, sans-serif; color: #333; line-height: 1.6;">
+        <h2 style="color: #1a73e8; margin-bottom: 20px;">AU Evidence Upload Report</h2>
+        <p style="margin-bottom: 15px;">
+            <strong>Date:</strong> {yesterday}<br>
+            <strong>Total Uploads:</strong> 0
+        </p>
+        <p style="margin-bottom: 15px; padding: 15px; background-color: #fff3cd; border-left: 4px solid #ffc107;">
+            No AU evidence uploads were recorded for this date.
+        </p>
+        <hr style="margin: 30px 0; border: 0; border-top: 1px solid #ddd;">
+        <p style="font-size: 12px; color: #666;">
+            This is an automated daily report sent at 9:00 AM. To manage email preferences, please contact your system administrator.
+        </p>
+    </div>"""
+
+        # Send email directly using frappe.sendmail
+        recipient_email = "info@rockettradeline.com"
+
+        frappe.sendmail(
+            recipients=[recipient_email],
+            subject=f"Daily AU Evidence Upload Report - {yesterday}",
+            message=email_content,
+            delayed=False
+        )
+
+        print(f"AU evidence upload digest sent to {recipient_email}. Total uploads: {len(uploads)}")
+
+        return {
+            "success": True,
+            "message": f"Digest sent with {len(uploads)} uploads from {yesterday}",
+            "upload_count": len(uploads),
+            "upload_date": str(yesterday)
+        }
+
+    except Exception as e:
+        error_msg = f"AU evidence upload digest failed: {str(e)}"
+        frappe.log_error(error_msg, "AU Evidence Upload Digest Error")
+        print(error_msg)
+        return {"success": False, "error": str(e)}
+
     except Exception as e:
         frappe.throw(f"Failed to fetch recently expired tradelines: {str(e)}")
