@@ -2,6 +2,7 @@ import frappe
 from frappe import _
 import os
 import json
+import urllib.parse
 import mimetypes
 import base64
 from frappe.utils import get_files_path, random_string, now, get_url
@@ -379,13 +380,15 @@ def upload_file():
                         "success": False,
                         "message": "Only administrators can upload files on behalf of another user"
                     }
-                target_customer = frappe.get_value("Customer", {"name": on_behalf_of}, "name")
+                # The frontend may send a URL-encoded customer name
+                decoded_on_behalf_of = urllib.parse.unquote(on_behalf_of)
+                target_customer = frappe.get_value("Customer", {"name": decoded_on_behalf_of}, "name")
                 if not target_customer:
-                    target_customer = frappe.get_value("Customer", {"email_id": on_behalf_of}, "name")
+                    target_customer = frappe.get_value("Customer", {"email_id": decoded_on_behalf_of}, "name")
                 if not target_customer:
                     return {
                         "success": False,
-                        "message": f"Customer not found for on_behalf_of: {on_behalf_of}"
+                        "message": f"Customer not found for on_behalf_of: {decoded_on_behalf_of}"
                     }
                 doctype = "Customer"
                 docname = target_customer
