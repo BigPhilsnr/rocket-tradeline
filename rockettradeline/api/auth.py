@@ -2097,7 +2097,7 @@ def broker_create_client(email, full_name, phone=None, ssn=None,
         from .files import get_allowed_file_names, validate_file
         allowed_file_names = get_allowed_file_names()
         
-        for field_name in ("dl_front", "dl_back", "proof_of_address", "proof_of_residence"):
+        for field_name in ("dl_front", "dl_back", "proof_of_address", "proof_of_residence", "social_security_number"):
             file_obj = files.get(field_name)
             if file_obj:
                 try:
