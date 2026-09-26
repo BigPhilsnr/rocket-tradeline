@@ -7,9 +7,12 @@ from .utils import is_administrator
 
 @frappe.whitelist(allow_guest=True)
 @jwt_required()
-def get_customers(customer_type=None, is_seller=None, is_buyer=None, status=None, limit=50, start=0, search=None, role_profile_name=None):
+def get_customers(customer_type=None, is_seller=None, is_buyer=None, status=None, limit=50, start=0, search=None, role_profile_name=None, sort=None):
     """Get customers list (Admin only)"""
     try:
+        from rockettradeline.api.utils import parse_sort_param
+        order_by = parse_sort_param(sort)
+        
         current_user = get_authenticated_user()
         if not current_user or current_user == "Guest":
             frappe.throw(_("Authentication required"))
@@ -104,7 +107,7 @@ def get_customers(customer_type=None, is_seller=None, is_buyer=None, status=None
             FROM `tabCustomer` c
             LEFT JOIN `tabUser` u ON u.name = c.email_id
             {where_clause}
-            ORDER BY c.modified DESC
+            ORDER BY c.{order_by}
             LIMIT {int(limit)} OFFSET {int(start)}
         """
         
@@ -308,7 +311,35 @@ def get_customer_details(customer_id):
                 })
         except Exception as e:
             frappe.log_error(f"Error fetching customer files: {str(e)}", "Customer Files Error")
-        
+
+        # Resolve the broker (account manager) linked to this customer, if any,
+        # so the frontend can render a hyperlink to the broker's own profile.
+        broker_info = None
+        if account_manager:
+            broker_customer = frappe.db.get_value(
+                "Customer",
+                {"email_id": account_manager},
+                ["name", "customer_name", "email_id"],
+                as_dict=True
+            )
+            if broker_customer:
+                broker_info = {
+                    "id": broker_customer.name,
+                    "customer_name": broker_customer.customer_name,
+                    "email_id": broker_customer.email_id
+                }
+
+        # If this customer is a Broker, list all of their clients so the
+        # frontend can render hyperlinks to each client's profile.
+        clients = []
+        if user.role_profile_name and "Broker" in user.role_profile_name:
+            clients = frappe.get_all(
+                "Customer",
+                filters={"account_manager": customer_doc.email_id},
+                fields=["name", "customer_name", "email_id"],
+                order_by="customer_name asc"
+            )
+
         # Calculate totals
         total_cart_amount = sum(float(cart.total_amount or 0) for cart in cart_docs)
         total_payment_amount = sum(float(payment.total_amount or 0) for payment in payment_docs)
@@ -340,6 +371,8 @@ def get_customer_details(customer_id):
             "addresses": addresses,
             "contacts": contacts,
             "files": files,
+            "broker": broker_info,
+            "clients": clients,
             "recent_activity": {
                 "carts": cart_docs,
                 "payments": payment_docs,
