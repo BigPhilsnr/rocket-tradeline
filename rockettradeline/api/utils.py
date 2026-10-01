@@ -5,13 +5,36 @@ from frappe.utils import validate_email_address, cint, flt
 import re
 
 def is_administrator(user):
-    """Check if user has Administrator role profile"""
+    """Return True if the given user has Administrator privileges.
+    Accepts either the literal 'Administrator' user, a user with the
+    'Administrator' role profile, or any user who has the 'Administrator' role.
+    """
+    if not user:
+        return False
+
+    # Literal system Administrator user
     if user == "Administrator":
         return True
-    
-    # Check if user has Administrator role profile
+
+    # Role profile named Administrator
     role_profile = frappe.db.get_value("User", user, "role_profile_name")
-    return role_profile == "Administrator"
+    if role_profile == "Administrator":
+        return True
+
+    # Any user assigned the literal Administrator role.
+    # NOTE: "System Manager" is intentionally NOT treated as an admin signal here.
+    # The Tradeline Buyer/Seller/Broker role profiles were misconfigured to include
+    # "System Manager" (and most other backend roles), so relying on that role would
+    # let every portal Buyer/Seller/Broker account bypass the owner/cardholder
+    # scoping below and see other users' tradelines, purchases, and documents.
+    try:
+        roles = frappe.get_roles(user)
+        if "Administrator" in roles:
+            return True
+    except Exception:
+        pass
+
+    return False
 
 def validate_phone(phone):
     """
