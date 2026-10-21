@@ -46,14 +46,20 @@ class ClientTradelines(Document):
         """Swap the tradeline associated with this client tradeline"""
         if not new_tradeline:
             frappe.throw("New tradeline must be specified for swap")
-        
+
         old_tradeline = self.tradeline
+        old_tradeline_name = self.tradeline_name
         # if old_tradeline == new_tradeline:
         #     frappe.throw("New tradeline must be different from the current tradeline")
-        
+
+        # Track status before swap so we can tell whether the on_update status-change
+        # handler already fired the AU assignment email (it won't if the client
+        # tradeline was already "Pending AU" before the swap).
+        status_before_swap = self.status
+
         # Update to new tradeline
         self.tradeline = new_tradeline
-        
+
         # Update tradeline name
         tradeline_doc = frappe.get_doc("Tradeline", new_tradeline)
         self.tradeline_name = f"{tradeline_doc.bank} - {tradeline_doc.credit_limit}"
@@ -61,13 +67,45 @@ class ClientTradelines(Document):
         self.swapped_on = now_datetime()
         self.expiry_date = None  # Reset expiry date on swap
         self.status ="Pending AU"
-        
+
+        # Keep a record of the tradeline being replaced so the admin "Purchased
+        # Tradeline" page can show swap history (previous + new tradeline), and
+        # append to a running swap history log.
+        if old_tradeline and old_tradeline != new_tradeline:
+            self.previous_tradeline = old_tradeline
+            self.previous_tradeline_name = old_tradeline_name
+
+            history_entry = (
+                f"{now_datetime().strftime('%Y-%m-%d %H:%M:%S')}: "
+                f"Swapped from {old_tradeline_name or old_tradeline} ({old_tradeline}) "
+                f"to {self.tradeline_name} ({new_tradeline})"
+            )
+            self.swap_history = (
+                f"{self.swap_history}\n{history_entry}" if self.swap_history else history_entry
+            )
+
         self.save(ignore_permissions=True)
-        
+
         # Recalculate remaining spots for both old and new tradelines
         self.recalculate_tradeline_remaining_spots_by_tradeline(old_tradeline)
         self.recalculate_tradeline_remaining_spots_by_tradeline(new_tradeline)
-        
+
+        # Explicitly send the AU assignment notification (and any other order
+        # notification) for the new tradeline/seller. The status-change handler
+        # in on_update only fires when the status transitions into "Pending AU",
+        # which does NOT happen here if the record was already "Pending AU"
+        # before the swap - so we must trigger it directly for every swap.
+        if not self.is_external:
+            try:
+                self.send_au_assignment_email()
+            except Exception as e:
+                frappe.log_error(
+                    f"Failed to send AU assignment notification after swap for client tradeline {self.name}: {str(e)}",
+                    "AU Assignment Notification Error (Swap)"
+                )
+        else:
+            print(f"Skipped AU assignment notification for external import: {self.name}")
+
         return f"Client Tradeline {self.name} swapped to Tradeline {new_tradeline} successfully"
     
     def validate(self):
@@ -402,16 +440,19 @@ class ClientTradelines(Document):
             if hasattr(au_customer_doc, 'tax_id') and au_customer_doc.tax_id:
                 au_ssn_last_4 = str(au_customer_doc.tax_id)[-4:] if len(str(au_customer_doc.tax_id)) >= 4 else "XXXX"
             
-            # Calculate year opened from tradeline age
-            from datetime import datetime
-            current_year = datetime.now().year
-            year_opened = current_year - (tradeline_doc.age_year or 0)
+            # Year opened is stored directly on the tradeline (age_year field is labeled "Year")
+            year_opened = tradeline_doc.age_year or ""
             
-            # Format closing date (MM/DD format)
+            # closing_date is the day-of-month the statement closes; combine with the
+            # current month/year (clamped to the last valid day of the month) to format MM/DD
             closing_date = "MM/DD"
             if tradeline_doc.closing_date:
-                from frappe.utils import formatdate
-                closing_date = formatdate(tradeline_doc.closing_date, "MM/dd")
+                import calendar
+                from datetime import date
+                today = date.today()
+                last_day = calendar.monthrange(today.year, today.month)[1]
+                day = min(int(tradeline_doc.closing_date), last_day)
+                closing_date = date(today.year, today.month, day).strftime("%m/%d")
             
             # Calculate payment amount (unit price for this client tradeline)
             payment_amount = f"{float(self.unit_price or 0):.2f}"
@@ -423,11 +464,11 @@ class ClientTradelines(Document):
                 'au_last_initial': au_last_initial,
                 'au_dob': au_dob,
                 'au_ssn_last_4': au_ssn_last_4,
-                'year_opened':tradeline_doc.age_year,
-                'bank_name':  tradeline_doc.bank,
+                'year_opened': year_opened,
+                'bank_name': bank_doc.bank_name if bank_doc else tradeline_doc.bank,
                 'credit_limit': f"{float(tradeline_doc.credit_limit or 0):,.0f}",
                 'closing_date': closing_date,
-                'payment_amount': tradeline_doc.commission,
+                'payment_amount': payment_amount,
                 'cardholder_login_link': 'https://www.rockettradeline.com/seller/purchased-tradelines'
             }
             
@@ -507,16 +548,19 @@ class ClientTradelines(Document):
             if hasattr(au_customer_doc, 'tax_id') and au_customer_doc.tax_id:
                 au_ssn_last_4 = str(au_customer_doc.tax_id)[-4:] if len(str(au_customer_doc.tax_id)) >= 4 else "XXXX"
             
-            # Calculate year opened from tradeline age
-            from datetime import datetime
-            current_year = datetime.now().year
-            year_opened = current_year - (tradeline_doc.age_year or 0)
+            # Year opened is stored directly on the tradeline (age_year field is labeled "Year")
+            year_opened = tradeline_doc.age_year or ""
             
-            # Format closing date (MM/DD format)
+            # closing_date is the day-of-month the statement closes; combine with the
+            # current month/year (clamped to the last valid day of the month) to format MM/DD
             closing_date = "MM/DD"
             if tradeline_doc.closing_date:
-                from frappe.utils import formatdate
-                closing_date = formatdate(tradeline_doc.closing_date, "MM/dd")
+                import calendar
+                from datetime import date
+                today = date.today()
+                last_day = calendar.monthrange(today.year, today.month)[1]
+                day = min(int(tradeline_doc.closing_date), last_day)
+                closing_date = date(today.year, today.month, day).strftime("%m/%d")
             
             # Calculate payment amount (unit price for this client tradeline)
             payment_amount = f"{float(self.unit_price or 0):.2f}"
@@ -528,11 +572,11 @@ class ClientTradelines(Document):
                 'au_last_initial': au_last_initial,
                 'au_dob': au_dob,
                 'au_ssn_last_4': au_ssn_last_4,
-                'year_opened':tradeline_doc.age_year,
-                'bank_name':  tradeline_doc.bank,
+                'year_opened': year_opened,
+                'bank_name': bank_doc.bank_name if bank_doc else tradeline_doc.bank,
                 'credit_limit': f"{float(tradeline_doc.credit_limit or 0):,.0f}",
                 'closing_date': closing_date,
-                'payment_amount': tradeline_doc.commission,
+                'payment_amount': payment_amount,
                 'cardholder_login_link': 'https://www.rockettradeline.com/seller/purchased-tradelines'
             }
             
@@ -754,7 +798,7 @@ class ClientTradelines(Document):
 
             result = send_email_from_template(
                 template_name='Active Status Notification',
-                recipients=[recipient, "philmaxsnr@gmail.com"],
+                recipients=[recipient],
                 context=context
             )
             
@@ -800,10 +844,8 @@ class ClientTradelines(Document):
             # Get bank information
             bank_doc = frappe.get_doc("Tradeline Bank", tradeline_doc.bank) if tradeline_doc.bank else None
             
-            # Calculate year opened from tradeline age
-            from datetime import datetime
-            current_year = datetime.now().year
-            year_opened = current_year - (tradeline_doc.age_year or 0)
+            # Year opened is stored directly on the tradeline (age_year field is labeled "Year")
+            year_opened = tradeline_doc.age_year or ""
             
             # Get customer name
             customer_full_name = customer_doc.customer_name or "Customer"

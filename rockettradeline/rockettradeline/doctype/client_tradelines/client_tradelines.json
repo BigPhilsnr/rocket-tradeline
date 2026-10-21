@@ -281,6 +281,25 @@
    "label": "Swapped On"
   },
   {
+   "fieldname": "previous_tradeline",
+   "fieldtype": "Link",
+   "label": "Previous Tradeline",
+   "options": "Tradeline",
+   "read_only": 1
+  },
+  {
+   "fieldname": "previous_tradeline_name",
+   "fieldtype": "Data",
+   "label": "Previous Tradeline Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "swap_history",
+   "fieldtype": "Long Text",
+   "label": "Swap History",
+   "read_only": 1
+  },
+  {
    "default": "0",
    "description": "Check this for imported records to suppress all email notifications",
    "fieldname": "is_external",

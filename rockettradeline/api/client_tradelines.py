@@ -537,7 +537,10 @@ def get_client_tradeline_details(tradeline_id):
                 "refund_reason": getattr(tradeline_doc, 'refund_reason', None),
                 "refund_link": getattr(tradeline_doc, 'refund_link', None),
                 "swapped": getattr(tradeline_doc, 'swapped', None),
-                "swapped_on": getattr(tradeline_doc, 'swapped_on', None)
+                "swapped_on": getattr(tradeline_doc, 'swapped_on', None),
+                "previous_tradeline": getattr(tradeline_doc, 'previous_tradeline', None),
+                "previous_tradeline_name": getattr(tradeline_doc, 'previous_tradeline_name', None),
+                "swap_history": getattr(tradeline_doc, 'swap_history', None)
             },
             "attachments": attachments,
             "related_documents": {
