@@ -34,12 +34,6 @@ def fix_oauth_callback():
         frappe.throw(f"Failed to analyze OAuth callback: {str(e)}")
 
 
-@whitelist(allow_guest=True)
-def test_callback_access():
-    """Test if callback can be accessed"""
-    return {"status": "success", "message": "Callback endpoint is accessible"}
-
-
 def check_app_hooks():
     """Check what hooks are defined in the app"""
     try:
