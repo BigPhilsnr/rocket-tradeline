@@ -1,4 +1,4 @@
-name: CI - Backend (Frappe app: rockettradeline)
+name: "CI - Backend (Frappe app: rockettradeline)"
 
 on:
   push:
