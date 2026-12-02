@@ -168,31 +168,23 @@ def require_roles(*required_roles):
 # Token Management Helper Functions
 
 def get_or_create_jwt_secret():
-    """Get or create a secure JWT secret for the site"""
-    try:
-        # Try to get existing secret from site config
-        secret = frappe.conf.get('jwt_secret')
-        if not secret:
-            # Generate a deterministic secret based on site and system info
-            site_name = getattr(frappe.local, 'site', 'default_site')
-            
-            # Create a secure secret using site name and a fixed salt
-            secret_base = f"{site_name}_jwt_secret_2024"
-            secret = hashlib.sha256(secret_base.encode()).hexdigest()
-            
-            # Add some entropy from the site
-            secret = hashlib.sha256(f"{secret}{site_name}".encode()).hexdigest()
-            
+    """Get or create a secure JWT secret for the site, persisted in site_config.json"""
+    secret = frappe.conf.get('jwt_secret')
+    if secret:
         return secret
-    except Exception as e:
-        # Fallback secret - use a deterministic approach
-        try:
-            site_name = getattr(frappe.local, 'site', 'default_site')
-            fallback_secret = hashlib.sha256(f"{site_name}_fallback_jwt_2024".encode()).hexdigest()
-            return fallback_secret
-        except:
-            # Ultimate fallback
-            return hashlib.sha256("default_jwt_secret_2024".encode()).hexdigest()
+
+    # No secret configured yet: generate a cryptographically random one and
+    # persist it so it is never derivable from public site information
+    # (previous versions derived it from the site hostname, which is public).
+    secret = secrets.token_hex(32)
+    try:
+        from frappe.installer import update_site_config
+        update_site_config('jwt_secret', secret)
+        frappe.conf.jwt_secret = secret
+    except Exception:
+        frappe.log_error("Failed to persist generated JWT secret to site_config.json", "JWT Secret")
+
+    return secret
 
 def generate_jwt_token(user_name, expires_in_hours=24):
     """Generate a secure JWT token with user information"""
@@ -402,8 +394,8 @@ def validate_token_auth(token):
         if not user_doc.enabled:
             return None
         
-        # Validate API secret
-        if user_doc.api_secret != api_secret:
+        # Validate API secret (constant-time comparison to avoid timing attacks)
+        if not secrets.compare_digest(str(user_doc.api_secret or ""), str(api_secret or "")):
             return None
         
         return user_doc.name
@@ -417,7 +409,7 @@ def validate_token_auth(token):
 def get_email_header(logo_height="60px", logo_width="200px"):
     """Generate consistent email header with Rocket Tradeline branding"""
     site_url = "https://api.rockettradeline.com"
-    site_logo = f"{site_url}/assets/rockettradeline/logo.png"
+    site_logo = f"{site_url}/files/rocket-tradeline-logo.png"
     
     return f"""
     <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; background-color: #f5f5f5;">
@@ -437,7 +429,7 @@ def get_email_header(logo_height="60px", logo_width="200px"):
 def get_email_footer(recipient_email):
     """Generate consistent email footer with Rocket Tradeline branding"""
     site_url = "https://api.rockettradeline.com"
-    site_logo = f"{site_url}/assets/rockettradeline/logo.png"
+    site_logo = f"{site_url}/files/rocket-tradeline-logo.png"
     
     # Get social media links from Site Content doctype
     social_media_links = {}
@@ -939,7 +931,7 @@ def sign_up(email, full_name, password=None, phone=None, is_seller=0, is_buyer=0
             "email": email,
             "full_name": full_name,
             "first_name": full_name.split()[0] if full_name else email,
-            "last_name": full_name.split()[1] if full_name and len(full_name.split()) > 1 else None,
+            "last_name": " ".join(full_name.split()[1:]) if full_name and len(full_name.split()) > 1 else None,
             "enabled": 1,
             "role_profile_name": role_profile_name,
             "user_type": "Website User",
@@ -1442,6 +1434,7 @@ def update_profile(full_name=None, phone=None, user_image=None, gender=None, dat
         if full_name:
             user.full_name = full_name
             user.first_name = full_name.split()[0] if full_name else user.first_name
+            user.last_name = " ".join(full_name.split()[1:]) if full_name and len(full_name.split()) > 1 else user.last_name
         
         if phone:
             user.phone = phone
@@ -2037,7 +2030,7 @@ def broker_create_client(email, full_name, phone=None, ssn=None,
             "email": email,
             "full_name": full_name,
             "first_name": full_name.split()[0] if full_name else email,
-            "last_name": full_name.split()[1] if full_name and len(full_name.split()) > 1 else None,
+            "last_name": " ".join(full_name.split()[1:]) if full_name and len(full_name.split()) > 1 else None,
             "enabled": 1,
             "role_profile_name": role_profile_name,
             "user_type": "Website User",
@@ -2097,7 +2090,7 @@ def broker_create_client(email, full_name, phone=None, ssn=None,
         from .files import get_allowed_file_names, validate_file
         allowed_file_names = get_allowed_file_names()
         
-        for field_name in ("dl_front", "dl_back", "proof_of_address", "proof_of_residence"):
+        for field_name in ("dl_front", "dl_back", "proof_of_address", "proof_of_residence", "social_security_number"):
             file_obj = files.get(field_name)
             if file_obj:
                 try:
@@ -2205,12 +2198,15 @@ def broker_create_client(email, full_name, phone=None, ssn=None,
 @frappe.whitelist(allow_guest=True)
 @jwt_required()
 @require_roles("System Manager", "Administrator")
-def get_users(limit=20, start=0, search=None):
+def get_users(limit=20, start=0, search=None, sort=None):
     """
     Get list of users with customer information (Admin only)
     Requires System Manager or Administrator role
     """
     try:
+        from rockettradeline.api.utils import parse_sort_param
+        order_by = parse_sort_param(sort)
+        
         filters = {}
         if search:
             filters["email"] = ["like", f"%{search}%"]
@@ -2220,7 +2216,7 @@ def get_users(limit=20, start=0, search=None):
             fields=["name", "email", "full_name", "enabled", "user_type", "creation", "phone"],
             limit=limit,
             start=start,
-            order_by="creation desc"
+            order_by=order_by
         )
         
         # Add customer information for each user
@@ -2250,9 +2246,12 @@ def get_users(limit=20, start=0, search=None):
 @frappe.whitelist(allow_guest=True)
 @jwt_required()
 @require_roles("Tradeline Broker", "Administrator", "System Manager")
-def get_broker_customers(limit=50, start=0, search=None):
+def get_broker_customers(limit=50, start=0, search=None, sort=None):
     """Return customers where account_manager is the logged-in broker"""
     try:
+        from rockettradeline.api.utils import parse_sort_param
+        order_by = parse_sort_param(sort)
+        
         broker = get_authenticated_user()
         if not broker or broker == "Guest":
             frappe.local.response.http_status_code = 401
@@ -2278,7 +2277,7 @@ def get_broker_customers(limit=50, start=0, search=None):
             fields=["name", "customer_name", "email_id", "mobile_no",  "creation"],
             limit=limit,
             start=start,
-            order_by="creation desc"
+            order_by=order_by
         )
 
         # Calculate pagination
