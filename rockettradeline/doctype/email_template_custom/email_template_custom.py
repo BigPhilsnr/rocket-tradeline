@@ -100,12 +100,19 @@ class EmailTemplateCustom(Document):
 			email_footer = get_email_footer(footer_email)
 			full_content = f"{email_header}{content}{email_footer}"
 			
+			# Build sendmail kwargs
+			send_kwargs = dict(kwargs)
+
+			# Include BCC if set on the template
+			if self.bcc:
+				send_kwargs["bcc"] = self.bcc
+
 			# Send email
 			frappe.sendmail(
 				recipients=recipients,
 				subject=subject,
 				message=full_content,
-				**kwargs
+				**send_kwargs
 			)
 			
 			# Log the email sending

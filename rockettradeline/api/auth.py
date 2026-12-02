@@ -168,31 +168,23 @@ def require_roles(*required_roles):
 # Token Management Helper Functions
 
 def get_or_create_jwt_secret():
-    """Get or create a secure JWT secret for the site"""
-    try:
-        # Try to get existing secret from site config
-        secret = frappe.conf.get('jwt_secret')
-        if not secret:
-            # Generate a deterministic secret based on site and system info
-            site_name = getattr(frappe.local, 'site', 'default_site')
-            
-            # Create a secure secret using site name and a fixed salt
-            secret_base = f"{site_name}_jwt_secret_2024"
-            secret = hashlib.sha256(secret_base.encode()).hexdigest()
-            
-            # Add some entropy from the site
-            secret = hashlib.sha256(f"{secret}{site_name}".encode()).hexdigest()
-            
+    """Get or create a secure JWT secret for the site, persisted in site_config.json"""
+    secret = frappe.conf.get('jwt_secret')
+    if secret:
         return secret
-    except Exception as e:
-        # Fallback secret - use a deterministic approach
-        try:
-            site_name = getattr(frappe.local, 'site', 'default_site')
-            fallback_secret = hashlib.sha256(f"{site_name}_fallback_jwt_2024".encode()).hexdigest()
-            return fallback_secret
-        except:
-            # Ultimate fallback
-            return hashlib.sha256("default_jwt_secret_2024".encode()).hexdigest()
+
+    # No secret configured yet: generate a cryptographically random one and
+    # persist it so it is never derivable from public site information
+    # (previous versions derived it from the site hostname, which is public).
+    secret = secrets.token_hex(32)
+    try:
+        from frappe.installer import update_site_config
+        update_site_config('jwt_secret', secret)
+        frappe.conf.jwt_secret = secret
+    except Exception:
+        frappe.log_error("Failed to persist generated JWT secret to site_config.json", "JWT Secret")
+
+    return secret
 
 def generate_jwt_token(user_name, expires_in_hours=24):
     """Generate a secure JWT token with user information"""
@@ -402,8 +394,8 @@ def validate_token_auth(token):
         if not user_doc.enabled:
             return None
         
-        # Validate API secret
-        if user_doc.api_secret != api_secret:
+        # Validate API secret (constant-time comparison to avoid timing attacks)
+        if not secrets.compare_digest(str(user_doc.api_secret or ""), str(api_secret or "")):
             return None
         
         return user_doc.name
@@ -939,7 +931,7 @@ def sign_up(email, full_name, password=None, phone=None, is_seller=0, is_buyer=0
             "email": email,
             "full_name": full_name,
             "first_name": full_name.split()[0] if full_name else email,
-            "last_name": full_name.split()[1] if full_name and len(full_name.split()) > 1 else None,
+            "last_name": " ".join(full_name.split()[1:]) if full_name and len(full_name.split()) > 1 else None,
             "enabled": 1,
             "role_profile_name": role_profile_name,
             "user_type": "Website User",
@@ -1442,6 +1434,7 @@ def update_profile(full_name=None, phone=None, user_image=None, gender=None, dat
         if full_name:
             user.full_name = full_name
             user.first_name = full_name.split()[0] if full_name else user.first_name
+            user.last_name = " ".join(full_name.split()[1:]) if full_name and len(full_name.split()) > 1 else user.last_name
         
         if phone:
             user.phone = phone
@@ -2020,7 +2013,7 @@ def broker_create_client(email, full_name, phone=None, ssn=None,
             "email": email,
             "full_name": full_name,
             "first_name": full_name.split()[0] if full_name else email,
-            "last_name": full_name.split()[1] if full_name and len(full_name.split()) > 1 else None,
+            "last_name": " ".join(full_name.split()[1:]) if full_name and len(full_name.split()) > 1 else None,
             "enabled": 1,
             "role_profile_name": role_profile_name,
             "user_type": "Website User",
