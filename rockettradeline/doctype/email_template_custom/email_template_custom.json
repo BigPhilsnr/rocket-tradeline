@@ -14,6 +14,7 @@
   "column_break_4",
   "is_active",
   "template_type",
+  "bcc",
   "section_break_7",
   "html_content",
   "section_break_9",
@@ -68,6 +69,12 @@
    "reqd": 1
   },
   {
+   "description": "Email address(es) to BCC on outgoing mail (comma-separated)",
+   "fieldname": "bcc",
+   "fieldtype": "Data",
+   "label": "BCC"
+  },
+  {
    "fieldname": "section_break_9",
    "fieldtype": "Section Break",
    "label": "Template Parameters"
@@ -80,7 +87,7 @@
   }
  ],
  "links": [],
- "modified": "2025-09-16 10:00:00.000000",
+ "modified": "2026-08-13 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Rockettradeline",
  "name": "Email Template Custom",

@@ -28,7 +28,8 @@ def get_customers(customer_type=None, is_seller=None, is_buyer=None, status=None
         
         # Filter by customer type if provided
         if customer_type:
-            conditions.append(f"customer_type = '{customer_type}'")
+            customer_type_value = str(customer_type).replace("'", "''")
+            conditions.append(f"customer_type = '{customer_type_value}'")
         
         # Filter by seller status if provided
         if is_seller is not None:
@@ -52,7 +53,8 @@ def get_customers(customer_type=None, is_seller=None, is_buyer=None, status=None
         
         # Filter by role profile name if provided
         if role_profile_name:
-            conditions.append(f"u.role_profile_name = '{role_profile_name}'")
+            role_profile_value = str(role_profile_name).replace("'", "''")
+            conditions.append(f"u.role_profile_name = '{role_profile_value}'")
         
         # Add search functionality
         if search:
@@ -241,7 +243,9 @@ def get_customers(customer_type=None, is_seller=None, is_buyer=None, status=None
 @frappe.whitelist(allow_guest=True)
 @jwt_required()
 def get_customer_details(customer_id):
-    """Get detailed information about a specific customer (Admin only)"""
+    """Get detailed information about a specific customer (Admin only)
+    Accepts either Customer name (ID) or the customer's email address in the path.
+    """
     try:
         current_user = get_authenticated_user()
         if not current_user or current_user == "Guest":
@@ -249,56 +253,105 @@ def get_customer_details(customer_id):
 
         # Check if user is administrator
         is_admin = is_administrator(current_user)
-        
-         # Get the customer document
-        customer_doc = frappe.get_doc("Customer", customer_id)
+
+        # Resolve the customer by name first; if that fails, try by email
+        resolved_customer_id = customer_id
+        customer_doc = None
+        try:
+            customer_doc = frappe.get_doc("Customer", resolved_customer_id)
+        except Exception:
+            # Attempt lookup by email
+            resolved_customer_id = frappe.db.get_value(
+                "Customer", {"email_id": customer_id}, "name"
+            )
+            if not resolved_customer_id:
+                frappe.throw(_(f"Customer not found for identifier: {customer_id}"))
+            customer_doc = frappe.get_doc("Customer", resolved_customer_id)
+
         user = frappe.get_doc("User", customer_doc.email_id)
-    
-       
+
         account_manager = customer_doc.account_manager
         if account_manager and account_manager != current_user and not is_admin:
             frappe.throw(_("Access denied. You are not the account manager for this customer."))
-        
+
         # Get related documents and statistics
-        cart_docs = frappe.get_all("Tradeline Cart", 
-            filters={"customer": customer_id}, 
+        cart_docs = frappe.get_all(
+            "Tradeline Cart",
+            filters={"customer": customer_doc.name},
             fields=["name", "status", "total_amount", "creation", "modified"],
             order_by="modified desc",
-            limit=10)
-        
-        payment_docs = frappe.get_all("Payment Request", 
-            filters={"customer_email": customer_doc.email_id}, 
+            limit=10,
+        )
+
+        payment_docs = frappe.get_all(
+            "Payment Request",
+            filters={"customer_email": customer_doc.email_id},
             fields=["name", "status", "total_amount", "payment_method", "creation", "modified"],
             order_by="modified desc",
-            limit=10)
-        
-        client_tradelines_docs = frappe.get_all("Client Tradelines", 
-            filters={"customer": customer_id}, 
+            limit=10,
+        )
+
+        client_tradelines_docs = frappe.get_all(
+            "Client Tradelines",
+            filters={"customer": customer_doc.name},
             fields=["name", "title", "status", "total_amount", "tradeline_name", "creation", "modified"],
             order_by="modified desc",
-            limit=10)
-        
+            limit=10,
+        )
+
         # Get customer addresses
-        addresses = frappe.get_all("Address", 
-            filters={"link_doctype": "Customer", "link_name": customer_id}, 
-            fields=["name", "address_title", "address_type", "address_line1", "address_line2", "city", "state", "pincode", "country", "is_primary_address"])
-        
+        addresses = frappe.get_all(
+            "Address",
+            filters={"link_doctype": "Customer", "link_name": customer_doc.name},
+            fields=[
+                "name",
+                "address_title",
+                "address_type",
+                "address_line1",
+                "address_line2",
+                "city",
+                "state",
+                "pincode",
+                "country",
+                "is_primary_address",
+            ],
+        )
+
         # Get customer contacts
-        contacts = frappe.get_all("Contact", 
-            filters={"link_doctype": "Customer", "link_name": customer_id}, 
-            fields=["name", "first_name", "last_name", "email_id", "phone", "mobile_no", "is_primary_contact"])
-        
+        contacts = frappe.get_all(
+            "Contact",
+            filters={"link_doctype": "Customer", "link_name": customer_doc.name},
+            fields=[
+                "name",
+                "first_name",
+                "last_name",
+                "email_id",
+                "phone",
+                "mobile_no",
+                "is_primary_contact",
+            ],
+        )
+
         # Get customer files/attachments
         files = []
         try:
-            file_docs = frappe.get_all("File", 
+            file_docs = frappe.get_all(
+                "File",
                 filters={
                     "attached_to_doctype": "Customer",
-                    "attached_to_name": customer_id
-                }, 
-                fields=["name", "file_name", "file_url", "file_size", "creation", "modified", "owner"]
+                    "attached_to_name": customer_doc.name,
+                },
+                fields=[
+                    "name",
+                    "file_name",
+                    "file_url",
+                    "file_size",
+                    "creation",
+                    "modified",
+                    "owner",
+                ],
             )
-            
+
             for file_doc in file_docs:
                 files.append({
                     "name": file_doc.name,
@@ -307,16 +360,44 @@ def get_customer_details(customer_id):
                     "file_size": file_doc.file_size,
                     "creation": file_doc.creation,
                     "modified": file_doc.modified,
-                    "uploaded_by": file_doc.owner
+                    "uploaded_by": file_doc.owner,
                 })
         except Exception as e:
             frappe.log_error(f"Error fetching customer files: {str(e)}", "Customer Files Error")
-        
+
+        # Resolve the broker (account manager) linked to this customer, if any,
+        # so the frontend can render a hyperlink to the broker's own profile.
+        broker_info = None
+        if account_manager:
+            broker_customer = frappe.db.get_value(
+                "Customer",
+                {"email_id": account_manager},
+                ["name", "customer_name", "email_id"],
+                as_dict=True,
+            )
+            if broker_customer:
+                broker_info = {
+                    "id": broker_customer.name,
+                    "customer_name": broker_customer.customer_name,
+                    "email_id": broker_customer.email_id,
+                }
+
+        # If this customer is a Broker, list all of their clients so the
+        # frontend can render hyperlinks to each client's profile.
+        clients = []
+        if user.role_profile_name and "Broker" in user.role_profile_name:
+            clients = frappe.get_all(
+                "Customer",
+                filters={"account_manager": customer_doc.email_id},
+                fields=["name", "customer_name", "email_id"],
+                order_by="customer_name asc",
+            )
+
         # Calculate totals
         total_cart_amount = sum(float(cart.total_amount or 0) for cart in cart_docs)
         total_payment_amount = sum(float(payment.total_amount or 0) for payment in payment_docs)
         total_tradeline_amount = sum(float(tradeline.total_amount or 0) for tradeline in client_tradelines_docs)
-        
+
         # Format the response
         response = {
             "success": True,
@@ -338,15 +419,17 @@ def get_customer_details(customer_id):
                 "tax_id": customer_doc.tax_id,
                 "default_currency": customer_doc.default_currency,
                 "default_price_list": customer_doc.default_price_list,
-                "payment_terms": customer_doc.payment_terms
+                "payment_terms": customer_doc.payment_terms,
             },
             "addresses": addresses,
             "contacts": contacts,
             "files": files,
+            "broker": broker_info,
+            "clients": clients,
             "recent_activity": {
                 "carts": cart_docs,
                 "payments": payment_docs,
-                "client_tradelines": client_tradelines_docs
+                "client_tradelines": client_tradelines_docs,
             },
             "financial_summary": {
                 "total_cart_amount": total_cart_amount,
@@ -355,12 +438,12 @@ def get_customer_details(customer_id):
                 "total_carts": len(cart_docs),
                 "total_payments": len(payment_docs),
                 "total_client_tradelines": len(client_tradelines_docs),
-                "total_files": len(files)
+                "total_files": len(files),
             },
             "user": dict(dob=user.birth_date, role_profile_name=user.role_profile_name),
-            "is_admin": is_admin
+            "is_admin": is_admin,
         }
-        
+
         return response
 
     except Exception as e:

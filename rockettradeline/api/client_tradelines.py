@@ -8,7 +8,7 @@ from rockettradeline.rockettradeline.doctype.email_template_custom.email_templat
 
 @frappe.whitelist(allow_guest=True)
 @jwt_required()
-def get_client_tradelines(status=None, limit=20, start=0, customer=None, tradeline=None, sort=None):
+def get_client_tradelines(status=None, limit=20, start=0, customer=None, tradeline=None, sort=None, search=None):
     """Get client tradelines based on user permissions"""
     try:
         from rockettradeline.api.utils import parse_sort_param
@@ -66,11 +66,19 @@ def get_client_tradelines(status=None, limit=20, start=0, customer=None, tradeli
             conditions.append("tradeline = %s")
             values.append(tradeline)
 
+        # Add search filter if provided (matches customer name, title, or tradeline name)
+        if search:
+            search_term = f"%{search}%"
+            conditions.append(
+                "(ct.customer_name LIKE %s OR ct.title LIKE %s OR ct.tradeline_name LIKE %s OR tb.bank_name LIKE %s)"
+            )
+            values.extend([search_term, search_term, search_term, search_term])
+
         # Build WHERE clause
         where_clause = ""
         if conditions:
             where_clause = "WHERE " + " AND ".join(conditions)
-        
+
         # Get total count
         count_query = f"""
             SELECT COUNT(*) as total
@@ -529,7 +537,10 @@ def get_client_tradeline_details(tradeline_id):
                 "refund_reason": getattr(tradeline_doc, 'refund_reason', None),
                 "refund_link": getattr(tradeline_doc, 'refund_link', None),
                 "swapped": getattr(tradeline_doc, 'swapped', None),
-                "swapped_on": getattr(tradeline_doc, 'swapped_on', None)
+                "swapped_on": getattr(tradeline_doc, 'swapped_on', None),
+                "previous_tradeline": getattr(tradeline_doc, 'previous_tradeline', None),
+                "previous_tradeline_name": getattr(tradeline_doc, 'previous_tradeline_name', None),
+                "swap_history": getattr(tradeline_doc, 'swap_history', None)
             },
             "attachments": attachments,
             "related_documents": {

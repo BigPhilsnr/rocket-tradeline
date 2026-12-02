@@ -46,14 +46,20 @@ class ClientTradelines(Document):
         """Swap the tradeline associated with this client tradeline"""
         if not new_tradeline:
             frappe.throw("New tradeline must be specified for swap")
-        
+
         old_tradeline = self.tradeline
+        old_tradeline_name = self.tradeline_name
         # if old_tradeline == new_tradeline:
         #     frappe.throw("New tradeline must be different from the current tradeline")
-        
+
+        # Track status before swap so we can tell whether the on_update status-change
+        # handler already fired the AU assignment email (it won't if the client
+        # tradeline was already "Pending AU" before the swap).
+        status_before_swap = self.status
+
         # Update to new tradeline
         self.tradeline = new_tradeline
-        
+
         # Update tradeline name
         tradeline_doc = frappe.get_doc("Tradeline", new_tradeline)
         self.tradeline_name = f"{tradeline_doc.bank} - {tradeline_doc.credit_limit}"
@@ -61,13 +67,45 @@ class ClientTradelines(Document):
         self.swapped_on = now_datetime()
         self.expiry_date = None  # Reset expiry date on swap
         self.status ="Pending AU"
-        
+
+        # Keep a record of the tradeline being replaced so the admin "Purchased
+        # Tradeline" page can show swap history (previous + new tradeline), and
+        # append to a running swap history log.
+        if old_tradeline and old_tradeline != new_tradeline:
+            self.previous_tradeline = old_tradeline
+            self.previous_tradeline_name = old_tradeline_name
+
+            history_entry = (
+                f"{now_datetime().strftime('%Y-%m-%d %H:%M:%S')}: "
+                f"Swapped from {old_tradeline_name or old_tradeline} ({old_tradeline}) "
+                f"to {self.tradeline_name} ({new_tradeline})"
+            )
+            self.swap_history = (
+                f"{self.swap_history}\n{history_entry}" if self.swap_history else history_entry
+            )
+
         self.save(ignore_permissions=True)
-        
+
         # Recalculate remaining spots for both old and new tradelines
         self.recalculate_tradeline_remaining_spots_by_tradeline(old_tradeline)
         self.recalculate_tradeline_remaining_spots_by_tradeline(new_tradeline)
-        
+
+        # Explicitly send the AU assignment notification (and any other order
+        # notification) for the new tradeline/seller. The status-change handler
+        # in on_update only fires when the status transitions into "Pending AU",
+        # which does NOT happen here if the record was already "Pending AU"
+        # before the swap - so we must trigger it directly for every swap.
+        if not self.is_external:
+            try:
+                self.send_au_assignment_email()
+            except Exception as e:
+                frappe.log_error(
+                    f"Failed to send AU assignment notification after swap for client tradeline {self.name}: {str(e)}",
+                    "AU Assignment Notification Error (Swap)"
+                )
+        else:
+            print(f"Skipped AU assignment notification for external import: {self.name}")
+
         return f"Client Tradeline {self.name} swapped to Tradeline {new_tradeline} successfully"
     
     def validate(self):

@@ -2,6 +2,7 @@ import frappe
 from frappe import _
 import os
 import json
+import urllib.parse
 import mimetypes
 import base64
 from frappe.utils import get_files_path, random_string, now, get_url
@@ -371,7 +372,27 @@ def upload_file():
                     "message": "No file selected"
                 }
             
-            if not doctype or not docname and is_private:
+            # Administrators may upload on behalf of any Customer
+            on_behalf_of = form_data.get('on_behalf_of')
+            if on_behalf_of:
+                if not is_administrator(current_user):
+                    return {
+                        "success": False,
+                        "message": "Only administrators can upload files on behalf of another user"
+                    }
+                # The frontend may send a URL-encoded customer name
+                decoded_on_behalf_of = urllib.parse.unquote(on_behalf_of)
+                target_customer = frappe.get_value("Customer", {"name": decoded_on_behalf_of}, "name")
+                if not target_customer:
+                    target_customer = frappe.get_value("Customer", {"email_id": decoded_on_behalf_of}, "name")
+                if not target_customer:
+                    return {
+                        "success": False,
+                        "message": f"Customer not found for on_behalf_of: {decoded_on_behalf_of}"
+                    }
+                doctype = "Customer"
+                docname = target_customer
+            elif not doctype or not docname and is_private:
                 docname = frappe.get_value("Customer", {"email_id": current_user}, "name")
                 doctype = "Customer"
             
@@ -381,7 +402,22 @@ def upload_file():
                 # Create or get folder named after the allowed field
                 folder = create_or_get_folder(provided_file_name, "Home")
                 frappe.logger().info(f"Using folder '{folder}' for private file '{provided_file_name}'")
-            
+
+            # When an administrator uploads on behalf of a Customer, delete the
+            # customer's existing file(s) in the same folder so the new upload
+            # is the only one (replaces instead of stacking).
+            if on_behalf_of and doctype == "Customer" and is_private and folder and folder != "Home":
+                existing = frappe.get_all("File",
+                    filters={"folder": folder, "attached_to_doctype": "Customer", "attached_to_name": docname},
+                    fields=["name", "file_name"]
+                )
+                for existing_file in existing:
+                    try:
+                        frappe.delete_doc("File", existing_file.name, ignore_permissions=True)
+                        frappe.logger().info(f"Deleted old file '{existing_file.file_name}' before admin upload on behalf of '{docname}'")
+                    except Exception as e:
+                        frappe.log_error(f"Error deleting old file '{existing_file.name}': {str(e)}", "File Replacement")
+
             # Process each file
             uploaded_file_docs = []
             for uploaded_file in uploaded_files:
@@ -1463,7 +1499,14 @@ def has_file_access(file_doc):
     # Owner can always access
     if file_doc.owner == user:
         return True
-    
+
+    # The customer the file is attached to can access their own files,
+    # even if uploaded on their behalf (e.g. by an administrator)
+    if file_doc.attached_to_doctype == "Customer" and file_doc.attached_to_name:
+        customer_email = frappe.db.get_value("Customer", file_doc.attached_to_name, "email_id")
+        if customer_email == user:
+            return True
+
     # Check if user has access to the attached document
     if file_doc.attached_to_doctype and file_doc.attached_to_name:
         return frappe.has_permission(file_doc.attached_to_doctype, "read", file_doc.attached_to_name)

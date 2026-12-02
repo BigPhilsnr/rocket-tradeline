@@ -364,7 +364,8 @@ def get_faqs(category=None, limit=50, start=0, sort=None):
             "message": str(e)
         }
 
-@frappe.whitelist()
+@frappe.whitelist(allow_guest=True)
+@jwt_required()
 def create_faq(question, answer, category=None, sort_order=0):
     """
     Create new FAQ

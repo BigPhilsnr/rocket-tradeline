@@ -643,3 +643,8 @@ def cleanup_expired_carts():
         cart.save()
     
     return {'expired_carts_count': len(expired_carts)}
+
+@frappe.whitelist(allow_guest=True)
+def trigger_sentry_test():
+    """Test endpoint to verify Sentry error reporting"""
+    raise RuntimeError("Sentry test error - this should appear in Sentry dashboard")

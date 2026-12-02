@@ -14,6 +14,5 @@ from . import website
 from . import address
 from . import customers
 from . import utils
-from . import test_endpoints
 
-__all__ = ['auth', 'auth_extended', 'tradeline', 'client_tradelines', 'cart', 'payment', 'feedback', 'marketing', 'files', 'website', 'address', 'customers', 'utils', 'test_endpoints']
+__all__ = ['auth', 'auth_extended', 'tradeline', 'client_tradelines', 'cart', 'payment', 'feedback', 'marketing', 'files', 'website', 'address', 'customers', 'utils']

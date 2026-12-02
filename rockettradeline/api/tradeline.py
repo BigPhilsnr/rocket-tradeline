@@ -490,16 +490,22 @@ def update_tradeline(tradeline_id, **kwargs):
         tradeline = frappe.get_doc("Tradeline", tradeline_id)
         if (not is_administrator(user)) and tradeline.get('owner') != user :
             frappe.throw(_("You do not have permission to access this resource"), frappe.PermissionError)
-            
-            
-        
+
+
+
 
         # Update fields
-        allowed_fields = ["bank", "age_year", "age_month", "credit_limit", 
+        allowed_fields = ["bank", "age_year", "age_month", "credit_limit",
                          "price", "max_spots", "closing_date", "card_holder",
                          "mailing_address", "credit_utilization_rate", "commission","credit_usage",
                          "balance", "status", "late_payment"]
-        
+
+        # Once a tradeline has been approved (status set to Active) by an
+        # administrator, the owning seller may only update the Credit Usage
+        # and Mailing Address fields. Only administrators retain full access.
+        if (not is_administrator(user)) and tradeline.status == "Active":
+            allowed_fields = ["mailing_address", "credit_usage"]
+
         for field, value in kwargs.items():
             if field in allowed_fields and value is not None:
                 if field == "max_spots" and int(value) < tradeline.purchased_spots:
@@ -527,13 +533,19 @@ def delete_tradeline(tradeline_id):
     Delete tradeline
     """
     try:
-        user = frappe.session.user
+        user = get_authenticated_user()
         if not user or not frappe.has_permission("Tradeline", "delete"):
             return {
                 "success": False,
                 "message": "Permission denied"
             }
-        
+
+        if not is_administrator(user):
+            return {
+                "success": False,
+                "message": "Tradeline cannot be deleted. Contact your Administrator to Request Tradeline Deletion"
+            }
+
         frappe.delete_doc("Tradeline", tradeline_id)
         
         return {
