@@ -142,6 +142,13 @@ def create_workspace_with_links():
 	
 	content = []
 	
+	all_doctypes = [
+		("Tradeline Management", [d[0] for d in tradeline_docs]),
+		("Customer & Payments", [d[0] for d in customer_docs]),
+		("Email & Notifications", [d[0] for d in email_docs]),
+		("Content & Settings", [d[0] for d in other_docs]),
+	]
+
 	for section, doctypes in all_doctypes:
 		# Add section header
 		content.append({
